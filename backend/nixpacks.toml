@@ -1,0 +1,14 @@
+# Nixpacks build config for S2R2 backend
+# Forces Nixpacks builder on Railway — no Dockerfile needed
+
+[phases.setup]
+nixPkgs = ["nodejs_20", "openssl"]
+
+[phases.install]
+cmds = ["npm ci"]
+
+[phases.build]
+cmds = ["npx prisma generate"]
+
+[start]
+cmd = "npx prisma migrate deploy && node server.js"
