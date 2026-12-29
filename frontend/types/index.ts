@@ -198,6 +198,7 @@ export interface ActivityLog {
   label:     string;
   action:    ActivityAction;
   username:  string;
+  details:   Record<string, unknown> | null;
   eventTime: string;
 }
 

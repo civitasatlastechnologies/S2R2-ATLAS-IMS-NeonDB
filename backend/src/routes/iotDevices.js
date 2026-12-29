@@ -6,10 +6,20 @@ const { requireAuth, requireRole } = require("../middleware/auth");
 
 const router = express.Router();
 
-async function logActivity(prisma, username, module, label, action) {
+async function logActivity(prisma, username, module, label, action, details) {
   await prisma.activityLog.create({
-    data: { module, label, action, username },
+    data: { module, label, action, username, details: details || null },
   });
+}
+
+function buildDiff(oldObj, newObj) {
+  const LABELS = { name: "Name", type: "Type", location: "Location", status: "Status" };
+  const changes = [];
+  for (const [key, label] of Object.entries(LABELS)) {
+    const o = oldObj[key], n = newObj[key];
+    if (o !== n && n !== undefined) changes.push({ field: label, from: o ?? "—", to: n });
+  }
+  return changes.length ? { changes } : null;
 }
 
 // GET /api/iot-devices?search=&status=&type=
@@ -56,7 +66,9 @@ router.post("/", requireAuth, requireRole("ADMIN"), async (req, res, next) => {
         metadata: metadata || null,
       },
     });
-    await logActivity(req.prisma, req.user.username, "iot_device", device.name, "created");
+    await logActivity(req.prisma, req.user.username, "iot_device", device.name, "created", {
+      fields: { deviceId, type: type || null, location: location || null, status: (status || "ONLINE").toUpperCase() },
+    });
     res.status(201).json(device);
   } catch (err) { next(err); }
 });
@@ -72,8 +84,10 @@ router.put("/:id", requireAuth, requireRole("ADMIN"), async (req, res, next) => 
         data[f] = f === "status" ? req.body[f].toUpperCase() : req.body[f];
       }
     }
+    const before = await req.prisma.ioTDevice.findUnique({ where: { id } });
     const device = await req.prisma.ioTDevice.update({ where: { id }, data });
-    await logActivity(req.prisma, req.user.username, "iot_device", device.name, "updated");
+    const diff   = buildDiff(before, device);
+    await logActivity(req.prisma, req.user.username, "iot_device", device.name, "updated", diff);
     res.json(device);
   } catch (err) { next(err); }
 });
@@ -95,7 +109,9 @@ router.delete("/:id", requireAuth, requireRole("ADMIN"), async (req, res, next) 
   try {
     const id     = Number(req.params.id);
     const device = await req.prisma.ioTDevice.delete({ where: { id } });
-    await logActivity(req.prisma, req.user.username, "iot_device", device.name, "deleted");
+    await logActivity(req.prisma, req.user.username, "iot_device", device.name, "deleted", {
+      snapshot: { deviceId: device.deviceId, type: device.type, location: device.location, status: device.status },
+    });
     res.json({ message: "Deleted", id });
   } catch (err) { next(err); }
 });

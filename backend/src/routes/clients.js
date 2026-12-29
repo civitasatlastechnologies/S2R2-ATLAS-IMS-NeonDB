@@ -16,10 +16,23 @@ function fmtTs(d) {
          `${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
 }
 
-async function logActivity(prisma, username, module, label, action) {
+async function logActivity(prisma, username, module, label, action, details) {
   await prisma.activityLog.create({
-    data: { module, label, action, username },
+    data: { module, label, action, username, details: details || null },
   });
+}
+
+function buildDiff(oldObj, newObj) {
+  const LABELS = {
+    clientName: "Name", companyName: "Company", phone: "Phone",
+    email: "Email", address: "Address", gstNo: "GST No", status: "Status",
+  };
+  const changes = [];
+  for (const [key, label] of Object.entries(LABELS)) {
+    const o = oldObj[key], n = newObj[key];
+    if (o !== n && n !== undefined) changes.push({ field: label, from: o ?? "—", to: n });
+  }
+  return changes.length ? { changes } : null;
 }
 
 // GET /api/clients?search=&status=
@@ -64,7 +77,9 @@ router.post("/", requireAuth, async (req, res, next) => {
         status: (status || "ACTIVE").toUpperCase(),
       },
     });
-    await logActivity(req.prisma, req.user.username, "client", client.clientName, "created");
+    await logActivity(req.prisma, req.user.username, "client", client.clientName, "created", {
+      fields: { companyName, phone, email, address },
+    });
     res.status(201).json(client);
   } catch (err) { next(err); }
 });
@@ -85,8 +100,10 @@ router.put("/:id", requireAuth, async (req, res, next) => {
       const d = new Date(req.body.createdAt);
       if (!isNaN(d.getTime())) data.createdAt = d;
     }
+    const before = await req.prisma.client.findUnique({ where: { id } });
     const client = await req.prisma.client.update({ where: { id }, data });
-    await logActivity(req.prisma, req.user.username, "client", client.clientName, "updated");
+    const diff   = buildDiff(before, client);
+    await logActivity(req.prisma, req.user.username, "client", client.clientName, "updated", diff);
     res.json(client);
   } catch (err) { next(err); }
 });
@@ -96,7 +113,9 @@ router.delete("/:id", requireAuth, async (req, res, next) => {
   try {
     const id     = Number(req.params.id);
     const client = await req.prisma.client.delete({ where: { id } });
-    await logActivity(req.prisma, req.user.username, "client", client.clientName, "deleted");
+    await logActivity(req.prisma, req.user.username, "client", client.clientName, "deleted", {
+      snapshot: { company: client.companyName, phone: client.phone, email: client.email },
+    });
     res.json({ message: "Deleted", id });
   } catch (err) { next(err); }
 });

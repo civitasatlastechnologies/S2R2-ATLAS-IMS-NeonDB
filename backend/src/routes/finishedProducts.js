@@ -16,8 +16,22 @@ function fmtTs(d) {
          `${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
 }
 
-async function logActivity(prisma, username, module, label, action) {
-  await prisma.activityLog.create({ data: { module, label, action, username } });
+async function logActivity(prisma, username, module, label, action, details) {
+  await prisma.activityLog.create({ data: { module, label, action, username, details: details || null } });
+}
+
+function buildDiff(oldObj, newObj) {
+  const LABELS = {
+    name: "Name", qty: "Qty", unit: "Unit", category: "Category",
+    location: "Location", supplier: "Supplier", minStock: "Min Stock",
+    price: "Price (₹)", status: "Status",
+  };
+  const changes = [];
+  for (const [key, label] of Object.entries(LABELS)) {
+    const o = oldObj[key], n = newObj[key];
+    if (o !== n && n !== undefined) changes.push({ field: label, from: o ?? "—", to: n });
+  }
+  return changes.length ? { changes } : null;
 }
 
 // ── helper: compute stock status (mirrors raw materials logic) ──
@@ -205,7 +219,9 @@ router.post("/", requireAuth, async (req, res, next) => {
         status:   (status || "ACTIVE").toUpperCase(),
       },
     });
-    await logActivity(req.prisma, req.user.username, "finished_product", product.name, "created");
+    await logActivity(req.prisma, req.user.username, "finished_product", product.name, "created", {
+      fields: { qty: Number(qty ?? 0), unit: unit || "Box", category: category || "Finished Products", price: Number(price ?? 0) },
+    });
     res.status(201).json(serialize(product));
   } catch (err) { next(err); }
 });
@@ -229,8 +245,10 @@ router.put("/:id", requireAuth, async (req, res, next) => {
       const d = new Date(req.body.updatedAt);
       if (!isNaN(d.getTime())) data.updatedAt = d;
     }
+    const before  = await req.prisma.finishedProduct.findUnique({ where: { id } });
     const product = await req.prisma.finishedProduct.update({ where: { id }, data });
-    await logActivity(req.prisma, req.user.username, "finished_product", product.name, "updated");
+    const diff    = buildDiff(before, product);
+    await logActivity(req.prisma, req.user.username, "finished_product", product.name, "updated", diff);
     res.json(serialize(product));
   } catch (err) { next(err); }
 });
@@ -240,7 +258,9 @@ router.delete("/:id", requireAuth, async (req, res, next) => {
   try {
     const id      = Number(req.params.id);
     const product = await req.prisma.finishedProduct.delete({ where: { id } });
-    await logActivity(req.prisma, req.user.username, "finished_product", product.name, "deleted");
+    await logActivity(req.prisma, req.user.username, "finished_product", product.name, "deleted", {
+      snapshot: { qty: product.qty, price: product.price, status: product.status },
+    });
     res.json({ message: "Deleted", id });
   } catch (err) { next(err); }
 });

@@ -12,8 +12,27 @@ function deriveStatus(item) {
   return "active";
 }
 
-async function logActivity(prisma, username, module, label, action) {
-  await prisma.activityLog.create({ data: { module, label, action, username } });
+async function logActivity(prisma, username, module, label, action, details) {
+  await prisma.activityLog.create({
+    data: { module, label, action, username, details: details || null },
+  });
+}
+
+// Build a human-readable diff between old and new objects
+function buildDiff(oldObj, newObj) {
+  const LABELS = {
+    name: "Name", category: "Category", description: "Description",
+    quantity: "Qty", unit: "Unit", supplier: "Supplier",
+    location: "Location", minStock: "Min Stock", price: "Price (₹)",
+  };
+  const changes = [];
+  for (const [key, label] of Object.entries(LABELS)) {
+    const o = oldObj[key], n = newObj[key];
+    if (o !== n && n !== undefined) {
+      changes.push({ field: label, from: o ?? "—", to: n });
+    }
+  }
+  return changes.length ? { changes } : null;
 }
 
 // ── Helpers shared by both PDF routes ─────────────────────────
@@ -187,7 +206,9 @@ router.post("/", requireAuth, async (req, res, next) => {
     const item = await req.prisma.rawMaterial.create({
       data: { name, category, description, quantity: Number(quantity), unit, supplier, location, minStock: Number(minStock), price: Number(price) },
     });
-    await logActivity(req.prisma, req.user.username, "raw_material", item.name, "created");
+    await logActivity(req.prisma, req.user.username, "raw_material", item.name, "created", {
+      fields: { name, category, quantity: Number(quantity), unit, supplier, location, minStock: Number(minStock), price: Number(price) },
+    });
     res.status(201).json({ ...item, status: deriveStatus(item) });
   } catch (err) { next(err); }
 });
@@ -209,8 +230,10 @@ router.put("/:id", requireAuth, async (req, res, next) => {
     } else {
       data.lastUpdated = new Date();
     }
-    const item = await req.prisma.rawMaterial.update({ where: { id }, data });
-    await logActivity(req.prisma, req.user.username, "raw_material", item.name, "updated");
+    const before = await req.prisma.rawMaterial.findUnique({ where: { id } });
+    const item   = await req.prisma.rawMaterial.update({ where: { id }, data });
+    const diff   = buildDiff(before, item);
+    await logActivity(req.prisma, req.user.username, "raw_material", item.name, "updated", diff);
     res.json({ ...item, status: deriveStatus(item) });
   } catch (err) { next(err); }
 });
@@ -220,7 +243,9 @@ router.delete("/:id", requireAuth, async (req, res, next) => {
   try {
     const id   = Number(req.params.id);
     const item = await req.prisma.rawMaterial.delete({ where: { id } });
-    await logActivity(req.prisma, req.user.username, "raw_material", item.name, "deleted");
+    await logActivity(req.prisma, req.user.username, "raw_material", item.name, "deleted", {
+      snapshot: { qty: item.quantity, price: item.price, supplier: item.supplier, location: item.location },
+    });
     res.json({ message: "Deleted", id });
   } catch (err) { next(err); }
 });
@@ -252,7 +277,10 @@ router.post("/:id/inward", requireAuth, async (req, res, next) => {
       },
     });
 
-    await logActivity(req.prisma, req.user.username, "raw_material", `${item.name} +${qty} (INWARD)`, "updated");
+    await logActivity(req.prisma, req.user.username, "raw_material", `${item.name} +${qty} (INWARD)`, "updated", {
+      transaction: "INWARD", qty, note: req.body.note || null,
+      stockBefore: item.quantity, stockAfter: updated.quantity,
+    });
     res.json({ message: "Inward recorded", item: { ...updated, status: deriveStatus(updated) }, transactionType: "INWARD" });
   } catch (err) { next(err); }
 });
@@ -292,7 +320,10 @@ router.post("/:id/outward", requireAuth, async (req, res, next) => {
       },
     });
 
-    await logActivity(req.prisma, req.user.username, "raw_material", `${item.name} -${qty} (OUTWARD)`, "updated");
+    await logActivity(req.prisma, req.user.username, "raw_material", `${item.name} -${qty} (OUTWARD)`, "updated", {
+      transaction: "OUTWARD", qty, note: req.body.note || null,
+      stockBefore: item.quantity, stockAfter: updated.quantity,
+    });
 
     // Check for low-stock alert after deduction
     const stockStatus = deriveStatus(updated);

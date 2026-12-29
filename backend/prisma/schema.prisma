@@ -175,6 +175,7 @@ model ActivityLog {
   label     String
   action    String
   username  String   @default("system")
+  details   Json?    // structured diff — what exactly changed
   eventTime DateTime @default(now()) @map("event_time")
 
   @@map("activity_logs")

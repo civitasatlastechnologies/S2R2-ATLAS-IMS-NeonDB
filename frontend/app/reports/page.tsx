@@ -102,11 +102,65 @@ function activityRow(a: ActivityLog) {
   return {
     ID:       a.id,
     Module:   a.module.replace(/_/g, " "),
-    Label:    a.label,
+    Item:     a.label,
     Action:   a.action,
+    Details:  formatDetails(a),
     "By":     a.username,
     Time:     new Date(a.eventTime).toLocaleString(),
   };
+}
+
+// ─────────────────────────────────────────────────────────────
+// Detail formatter — turns the details JSON into human sentences
+// ─────────────────────────────────────────────────────────────
+
+type ActivityDetails = {
+  changes?:     { field: string; from: unknown; to: unknown }[];
+  fields?:      Record<string, unknown>;
+  snapshot?:    Record<string, unknown>;
+  transaction?: string;
+  qty?:         number;
+  note?:        string | null;
+  stockBefore?: number;
+  stockAfter?:  number;
+} | null;
+
+function formatDetails(a: ActivityLog): string {
+  const d = a.details as ActivityDetails;
+  if (!d) return "—";
+
+  // Stock movement (inward / outward)
+  if (d.transaction) {
+    const dir  = d.transaction === "INWARD" ? "added" : "removed";
+    const note = d.note ? ` — note: "${d.note}"` : "";
+    return `Stock ${dir}: ${d.qty} units (${d.stockBefore} → ${d.stockAfter})${note}`;
+  }
+
+  // Field diff (edit)
+  if (d.changes && d.changes.length > 0) {
+    return d.changes
+      .map(c => `${c.field}: "${c.from}" → "${c.to}"`)
+      .join(" | ");
+  }
+
+  // Created with initial fields
+  if (d.fields) {
+    return Object.entries(d.fields)
+      .filter(([, v]) => v !== null && v !== undefined && v !== "")
+      .map(([k, v]) => `${k}: ${v}`)
+      .join(", ");
+  }
+
+  // Deleted snapshot
+  if (d.snapshot) {
+    return "Deleted — last values: " +
+      Object.entries(d.snapshot)
+        .filter(([, v]) => v !== null && v !== undefined)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join(", ");
+  }
+
+  return "—";
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -440,18 +494,23 @@ export default function ReportsPage() {
             />
             <div className="overflow-x-auto">
               <table className="min-w-full text-xs">
-                <THead cols={["ID","Module","Label","Action","By","Time"]} />
+                <THead cols={["ID","Module","Item","Action","Details","By","Time"]} />
                 <tbody>
                   {visibleActivity.length === 0
-                    ? <EmptyRow cols={6} />
+                    ? <EmptyRow cols={7} />
                     : visibleActivity.map(a => (
                       <tr key={a.id} className="border-t dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/40">
                         <td className="px-3 py-2 text-gray-500">{a.id}</td>
                         <td className="px-3 py-2 capitalize">{a.module.replace(/_/g, " ")}</td>
-                        <td className="px-3 py-2 font-medium text-gray-800 dark:text-white">{a.label}</td>
+                        <td className="px-3 py-2 font-medium text-gray-800 dark:text-white max-w-[160px] truncate" title={a.label}>{a.label}</td>
                         <td className="px-3 py-2">
                           <span className={`px-2 py-0.5 rounded-full font-medium ${actionBadge(a.action)}`}>
                             {a.action}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-gray-600 dark:text-gray-300 max-w-[320px]">
+                          <span className="block leading-relaxed" title={formatDetails(a)}>
+                            {formatDetails(a)}
                           </span>
                         </td>
                         <td className="px-3 py-2">
@@ -459,7 +518,7 @@ export default function ReportsPage() {
                             {a.username}
                           </span>
                         </td>
-                        <td className="px-3 py-2 text-gray-500">
+                        <td className="px-3 py-2 text-gray-500 whitespace-nowrap">
                           {new Date(a.eventTime).toLocaleString()}
                         </td>
                       </tr>
