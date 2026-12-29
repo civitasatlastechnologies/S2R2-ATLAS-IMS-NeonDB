@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev":             "nodemon server.js",
-    "start":           "node server.js",
+    "start":           "npx prisma migrate deploy && node server.js",
     "start:railway":   "npx prisma migrate deploy && npx prisma generate && node server.js",
     "build":           "npx prisma generate",
     "postinstall":     "prisma generate",
